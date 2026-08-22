@@ -660,6 +660,14 @@ candidate after its `:state' has visited the file.  RET only --
   ;; SDM PDF is not always on disk, so setopt would warn at every startup.
   (setq x86-lookup-pdf (expand-file-name "~/Documents/Papers/325462-sdm-vol-1-2abcd-3abcd.pdf")))
 
+;; Doom installs pdf-tools through straight, and `pdf-info-epdfinfo-program'
+;; defaults to that build directory.  The Nix emacs ships a prebuilt epdfinfo;
+;; `epdfinfo' in ~/.dotfiles puts it on PATH.  `executable-find' rather than
+;; a store path: the latter changes on every nixpkgs bump.
+(with-eval-after-load 'pdf-tools
+  (when-let* ((server (executable-find "epdfinfo")))
+    (setopt pdf-info-epdfinfo-program server)))
+
 ;; ensure that worktrees are available in magit with %
 (with-eval-after-load 'magit
   (magit-add-section-hook 'magit-status-sections-hook
@@ -966,8 +974,8 @@ Map section below.
 ;; org-load-hook and resets org-startup-folded to nil, silently
 ;; clobbering a value set at config time.
 (with-eval-after-load 'org
-  (setopt org-startup-folded 'fold))
-
+  (setopt org-startup-folded 'fold
+          org-return-follows-link t))
 
 (setopt org-roam-directory (file-truename (concat org-directory "roam/"))
        org-roam-extract-new-file-path "${slug}.org"
@@ -975,6 +983,22 @@ Map section below.
        ;; defcustom type is (repeat string) -- a bare string makes
        ;; org-noter's dolist crash with wrong-type-argument listp
        org-noter-notes-search-path (list org-roam-directory))
+
+;; Starting a session from the *document* buffer writes NOTER_DOCUMENT relative
+;; to the notes file (org-noter.el:279-281), which here means ../../Papers/...
+;; while the rest of the vault is ~-relative.  org-noter matches documents with
+;; a raw `string=', so a second form for the same PDF reads as a second
+;; document.  `file-relative-name' is called exactly once in that function, on
+;; that line, so shadowing it is precise.  Same `cl-letf' shape as the
+;; citar-org-roam guard below.
+(with-eval-after-load 'org-noter
+  (define-advice org-noter--create-session-from-document-file-default
+      (:around (fn &rest args) bmg/noter-doc-path-abbreviated)
+    "Record NOTER_DOCUMENT as a `~'-relative path rather than notes-relative."
+    (cl-letf (((symbol-function 'file-relative-name)
+               (lambda (filename &optional _dir)
+                 (abbreviate-file-name (expand-file-name filename)))))
+      (apply fn args))))
 
 (setq +org-capture-todo-file org-default-notes-file
       +org-capture-notes-file org-default-notes-file)
@@ -1172,6 +1196,11 @@ Creates a new org-roam node in projects/{project-name}/ directory."
          ;;org-mem-do-sync-with-org-id t
          org-roam-db-update-on-save nil
          org-mem-roamy-do-overwrite-real-db t)
+  ;; `org-mem-roamy-do-try-async' spawns sqlite3 for the DELETE and runs the
+  ;; matching INSERT from that process's sentinel, but never clears
+  ;; `org-mem-roamy--async-new-rows' after using it.  Two saves close together
+  ;; leave two sentinels pending, and the second re-inserts the first's rows:
+  (setopt org-mem-roamy-do-try-async nil)
   ;; Cut GC during org-roam operations.  setq, not setopt: the defcustom's
   ;; (int) widget type is broken.
   (setq org-roam-db-gc-threshold most-positive-fixnum)
