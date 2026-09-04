@@ -142,6 +142,21 @@
   (set-face-attribute 'org-modern-label nil :height 1.0)
   (set-face-attribute 'org-modern-block-name nil :height 1.0))
 
+;; `doom-modeline-vcs-icon' hardcodes the devicon set, but the vcs segment's
+;; worktree indicator passes the codicon `nf-cod-worktree' (upstream fc57ce3),
+;; so nerd-icons signals on every redisplay in a git worktree.  Pick the icon
+;; set from the name instead.
+(with-eval-after-load 'doom-modeline
+  ;; ICON-SET is accepted so the advice stays arity-compatible with the fix
+  ;; submitted upstream, which passes the set explicitly.
+  (defun bmg/doom-modeline-vcs-icon (icon &optional unicode text face icon-set)
+    "Like `doom-modeline-vcs-icon', but honour ICON's nerd-icons set prefix."
+    (doom-modeline-icon (or icon-set
+                            (if (string-prefix-p "nf-cod-" (or icon "")) 'codicon 'devicon))
+                        (and doom-modeline-vcs-icon icon)
+                        unicode text :face face))
+  (advice-add 'doom-modeline-vcs-icon :override #'bmg/doom-modeline-vcs-icon))
+
 ;; be as colorful as possible.
 (setopt treesit-font-lock-level 4)
 
@@ -1889,6 +1904,125 @@ typing is never slowed and nudges land at a pause rather than mid-burst.
 ;;;
 ;;;
 ;;; END_Coach
+;;;
+;;;
+#+END_SRC
+
+* Training Documents
+
+Progressive-disclosure drills -- the reverse-engineering course under
+=~/Documents/org/roam/projects/reverse-engineering/= is the first one. Almost
+all of the mechanism is native org and needs no code: a subtree tagged =:hint:=
+or =:solution:= carrying =:VISIBILITY: folded= opens closed, TAB reveals it,
+S-TAB re-folds everything.
+
+Two things org does not do, and they are the whole of this section:
+
+- =bmg/training-next-hint= opens the /earliest/ still-folded hint and says how
+  many remain, so hints are consumed in the order they were written rather than
+  whichever one the eye lands on -- and so reaching for one has a visible cost.
+- =bmg/training-status= counts hints opened, solutions opened, and time clocked.
+  Six hints in forty minutes and one hint in three hours are different
+  afternoons.
+
+Revealing has to open the ancestors, not just the hint's own subtree. The
+training files carry =#+startup: overview=, so a level-2 hint sits inside a
+folded level-1 parent; =org-fold-subtree= alone unfolds the body while leaving
+the heading line itself invisible and dropping point into hidden text.
+=org-fold-show-set-visibility= opens the enclosing folds first.
+
+The counts are buffer visibility state, not a record: reopening the file refolds
+everything and resets them. The clocked time in the worklog is what survives a
+session.
+
+#+BEGIN_SRC emacs-lisp
+;;;
+;;;
+;;; BEGIN_Training
+;;;
+;;;
+
+(defun bmg/training--check-mode ()
+  "Signal unless the current buffer is an Org buffer."
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Not an Org buffer")))
+
+(defun bmg/training--folded-p ()
+  "Return non-nil when the heading at point is hidden, or its subtree folded."
+  (save-excursion
+    (goto-char (line-end-position))
+    (invisible-p (point))))
+
+(defun bmg/training--markers (tag)
+  "Return markers for every heading in the buffer tagged TAG."
+  (let (found)
+    (org-map-entries (lambda () (push (point-marker) found)) tag 'file)
+    (nreverse found)))
+
+(defun bmg/training--count-open (tag)
+  "Return a cons of (OPEN . TOTAL) for headings tagged TAG."
+  (let ((markers (bmg/training--markers tag))
+        (open 0))
+    (save-excursion
+      (dolist (m markers)
+        (goto-char m)
+        (unless (bmg/training--folded-p) (setq open (1+ open)))))
+    (cons open (length markers))))
+
+(defun bmg/training-next-hint ()
+  "Reveal the earliest still-folded hint in the buffer, and say how many remain."
+  (interactive)
+  (bmg/training--check-mode)
+  (let ((hints (bmg/training--markers "hint"))
+        target
+        (closed 0))
+    (save-excursion
+      (dolist (m hints)
+        (goto-char m)
+        (when (bmg/training--folded-p)
+          (setq closed (1+ closed))
+          (unless target (setq target m)))))
+    (cond
+     ((null hints)  (message "No hints in this buffer."))
+     ((null target) (message "All %d hints already revealed." (length hints)))
+     (t
+      (goto-char target)
+      (org-back-to-heading t)
+      ;; Ancestors first: a hint under a folded parent stays invisible when only
+      ;; its own subtree is unfolded, and point lands in hidden text.
+      (org-fold-show-set-visibility 'canonical)
+      (org-fold-subtree nil)
+      (when (get-buffer-window (current-buffer)) (recenter))
+      (message "Revealed \"%s\".  %d hint%s still hidden."
+               (org-get-heading t t t t)
+               (1- closed)
+               (if (= closed 2) "" "s"))))))
+
+(defun bmg/training-status ()
+  "Report hints revealed, solutions opened, and time clocked in this buffer."
+  (interactive)
+  (bmg/training--check-mode)
+  (let ((hints (bmg/training--count-open "hint"))
+        (solutions (bmg/training--count-open "solution"))
+        (clocked (org-clock-sum)))
+    (message "%d/%d hints revealed, %d/%d solutions open, %s clocked."
+             (car hints) (cdr hints)
+             (car solutions) (cdr solutions)
+             (org-duration-from-minutes (or clocked 0)))))
+
+;; "T" not "t": leader t is Doom's toggle prefix.
+(defvar bmg/training-command-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "h") #'bmg/training-next-hint)
+    (define-key map (kbd "?") #'bmg/training-status)
+    map)
+  "Keymap for progressive-disclosure training documents.")
+
+(define-key doom-leader-map (kbd "T") (cons "training" bmg/training-command-map))
+
+;;;
+;;;
+;;; END_Training
 ;;;
 ;;;
 #+END_SRC
