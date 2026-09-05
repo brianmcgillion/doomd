@@ -1994,6 +1994,104 @@ resolved rather than hardcoded, so the same template serves every training.
              (car solutions) (cdr solutions)
              (org-duration-from-minutes (or clocked 0)))))
 
+;; Read by the training skills in ~/Documents/org/.claude/skills/.  The state
+;; function exists because hint and solution state is buffer visibility and has
+;; no disk representation: a file-based reader cannot see the one measurement
+;; this pattern is built around.  The mutators are called only on an explicit
+;; request -- the skills prompt with the keybinding otherwise.
+
+(defun bmg/training--keyword (key)
+  "Return the value of buffer keyword KEY, or nil."
+  (cadr (assoc (upcase key) (org-collect-keywords (list (upcase key))))))
+
+(defun bmg/training--goto-heading (match)
+  "Move point to the first heading whose display text contains MATCH.
+Headings in a master file are org links, so the raw text reads
+\"[[id:...][Module 1 -- ...]]\" and matching has to go through
+`org-link-display-format' to see what the reader sees."
+  (goto-char (point-min))
+  (let (found)
+    (org-map-entries
+     (lambda ()
+       (when (and (not found)
+                  (string-match-p
+                   (regexp-quote match)
+                   (org-link-display-format (org-get-heading t t t t))))
+         (setq found (point))))
+     nil 'file)
+    (unless found (user-error "No heading matching %S" match))
+    (goto-char found)))
+
+(defun bmg/training-state (file)
+  "Return a JSON string describing the training document FILE.
+
+Read through a live buffer on purpose: hint and solution state is buffer
+visibility and exists nowhere on disk, so a file-based reader cannot see
+the one measurement this pattern is built around."
+  (with-current-buffer (find-file-noselect file)
+    (org-with-wide-buffer
+     (let* ((hints (bmg/training--count-open "hint"))
+            (solutions (bmg/training--count-open "solution"))
+            (total (org-clock-sum))
+            headings)
+       (org-map-entries
+        (lambda ()
+          (when (org-get-todo-state)
+            (push (list :heading (org-link-display-format
+                                  (org-get-heading t t t t))
+                        :todo (org-get-todo-state)
+                        :effort (org-entry-get nil "Effort")
+                        :clocksum (org-duration-from-minutes
+                                   (or (get-text-property (point) :org-clock-minutes) 0)))
+                  headings)))
+        nil 'file)
+       (json-encode
+        (list :file file
+              :training (bmg/training--keyword "TRAINING")
+              :title (bmg/training--keyword "TITLE")
+              :hints (list :open (car hints) :total (cdr hints))
+              :solutions (list :open (car solutions) :total (cdr solutions))
+              :clocked (org-duration-from-minutes (or total 0))
+              ;; A vector, not a list: json-encode reads a list of plists as
+              ;; an alist and emits one object with repeated keys.
+              :headings (vconcat (nreverse headings))))))))
+
+(defun bmg/training-set-todo (file heading state)
+  "Set the heading matching HEADING in FILE to STATE, and save."
+  (with-current-buffer (find-file-noselect file)
+    (org-with-wide-buffer
+     (bmg/training--goto-heading heading)
+     (org-todo state)
+     (save-buffer)
+     (format "%s -> %s" heading state))))
+
+(defun bmg/training-clock (file heading action)
+  "Clock ACTION (\"in\" or \"out\") on the heading matching HEADING in FILE."
+  (with-current-buffer (find-file-noselect file)
+    (org-with-wide-buffer
+     (bmg/training--goto-heading heading)
+     (pcase action
+       ("in" (org-clock-in) (format "clocked in on %s" heading))
+       ("out" (org-clock-out) (format "clocked out of %s" heading))
+       (_ (user-error "Unknown clock action %S" action))))))
+
+(defun bmg/training-verify (file block)
+  "Execute the source block named BLOCK in FILE and return its output.
+
+Run through org-babel rather than a shell so the block inherits :dir, the
+file's header-args and the direnv toolchain -- the same environment the
+learner sees, rather than a barer one that fails differently.
+
+Confirmation is suppressed: reaching this function at all means the block
+was asked for by name."
+  (with-current-buffer (find-file-noselect file)
+    (org-with-wide-buffer
+     (let ((pos (org-babel-find-named-block block))
+           (org-confirm-babel-evaluate nil))
+       (unless pos (user-error "No source block named %S in %s" block file))
+       (goto-char pos)
+       (format "%s" (org-babel-execute-src-block))))))
+
 ;; "T" not "t": leader t is Doom's toggle prefix.
 (defvar bmg/training-command-map
   (let ((map (make-sparse-keymap)))
@@ -2016,7 +2114,7 @@ A single training resolves silently; several prompt with completion."
 
 ;; `file+headline' funcalls a function target, so the worklog is chosen at
 ;; capture time rather than baked in per course.
-(after! org
+(with-eval-after-load 'org
   (add-to-list 'org-capture-templates
                '("r" "Training worklog session" entry
                  (file+headline bmg/training--worklog "Sessions")
