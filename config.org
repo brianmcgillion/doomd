@@ -1911,29 +1911,13 @@ typing is never slowed and nudges land at a pause rather than mid-burst.
 * Training Documents
 
 Progressive-disclosure drills -- the reverse-engineering course under
-=~/Documents/org/roam/projects/reverse-engineering/= is the first one. Almost
-all of the mechanism is native org and needs no code: a subtree tagged =:hint:=
-or =:solution:= carrying =:VISIBILITY: folded= opens closed, TAB reveals it,
-S-TAB re-folds everything.
+=~/Documents/org/roam/projects/reverse-engineering/= is the first one.
 
-Two things org does not do, and they are the whole of this section:
-
-- =bmg/training-next-hint= opens the /earliest/ still-folded hint and says how
-  many remain, so hints are consumed in the order they were written rather than
-  whichever one the eye lands on -- and so reaching for one has a visible cost.
-- =bmg/training-status= counts hints opened, solutions opened, and time clocked.
-  Six hints in forty minutes and one hint in three hours are different
-  afternoons.
-
-Revealing has to open the ancestors, not just the hint's own subtree. The
-training files carry =#+startup: overview=, so a level-2 hint sits inside a
-folded level-1 parent; =org-fold-subtree= alone unfolds the body while leaving
-the heading line itself invisible and dropping point into hidden text.
-=org-fold-show-set-visibility= opens the enclosing folds first.
-
-The counts are buffer visibility state, not a record: reopening the file refolds
-everything and resets them. The clocked time in the worklog is what survives a
-session.
+A worklog is captured, never typed into. =:clock-in= with =:clock-resume= means
+a session records its own time without anyone remembering to start a clock, and
+the entry is pre-structured so the awkward sections -- /Model/ and /Open
+questions/ -- are already there to be filled rather than skipped. The target is
+resolved rather than hardcoded, so the same template serves every training.
 
 #+BEGIN_SRC emacs-lisp
 ;;;
@@ -2019,6 +2003,25 @@ session.
   "Keymap for progressive-disclosure training documents.")
 
 (define-key doom-leader-map (kbd "T") (cons "training" bmg/training-command-map))
+
+(defun bmg/training--worklog ()
+  "Return the worklog file of a training project under `org-roam-directory'.
+A single training resolves silently; several prompt with completion."
+  (let* ((root (expand-file-name "projects/" org-roam-directory))
+         (files (and (file-directory-p root)
+                     (directory-files-recursively root "\\`worklog\\.org\\'"))))
+    (cond ((null files) (user-error "No training worklog under %s" root))
+          ((null (cdr files)) (car files))
+          (t (completing-read "Training worklog: " files nil t)))))
+
+;; `file+headline' funcalls a function target, so the worklog is chosen at
+;; capture time rather than baked in per course.
+(after! org
+  (add-to-list 'org-capture-templates
+               '("r" "Training worklog session" entry
+                 (file+headline bmg/training--worklog "Sessions")
+                 "* %^{Target} -- %U\n:PROPERTIES:\n:TARGET: %\\1\n:END:\n\n** Scope\n%?\n\n** Triage\n\n** Findings\n\n** Model\n\n** Verified\n\n** Open questions\n"
+                 :clock-in t :clock-resume t)))
 
 ;;;
 ;;;
