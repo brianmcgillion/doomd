@@ -112,6 +112,11 @@
 ;; Unified org-roam search with consult
 (package! consult-org-roam)
 
+;; Pixel-width table alignment for org: keeps tables visually aligned when
+;; `org-hide-emphasis-markers' shortens cells on screen, without touching the
+;; buffer text.
+(package! valign)
+
 ;; Assembly language support
 (package! nasm-mode)
 (package! x86-lookup)

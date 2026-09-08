@@ -193,6 +193,11 @@
           :icon (nerd-icons-octicon "nf-oct-rss" :face '+dashboard-menu-title)
           :action =rss)
          ))
+
+;; Give some more space for the reading mode.
+(with-eval-after-load 'writeroom-mode
+  (setopt writeroom-width 140))
+
 ;;;
 ;;;
 ;;; END_Interface_Tweaks
@@ -992,6 +997,28 @@ Map section below.
   (setopt org-startup-folded 'fold
           org-return-follows-link t))
 
+;; Two table renderers, exactly one per buffer.
+;;
+;; `valign' aligns by pixel width, which is the only thing that gets tables
+;; right when `org-hide-emphasis-markers' is on: =markup= occupies more
+;; characters than it displays, so character-width alignment leaves the right
+;; edge ragged. That matters in the training documents, whose tables are full
+;; of =keys= and =file.org=.  It costs too much everywhere else.
+(defun bmg/org-pick-table-renderer ()
+  "Enable `valign' in the org training projects, `org-modern' tables elsewhere."
+  (if (and buffer-file-name
+           (string-match-p "/roam/projects/" buffer-file-name))
+      (progn (setq-local org-modern-table nil)
+             (valign-mode 1))
+    (setq-local org-modern-table t)))
+
+(use-package valign
+  :config
+  (setopt valign-fancy-bar nil))
+
+;; Depth -90 so the choice is made before org-modern-mode builds its keywords.
+(add-hook 'org-mode-hook #'bmg/org-pick-table-renderer -90)
+
 (setopt org-roam-directory (file-truename (concat org-directory "roam/"))
        org-roam-extract-new-file-path "${slug}.org"
        org-default-notes-file (expand-file-name (format "inbox-%s.org" (system-name)) org-roam-directory)
@@ -1220,16 +1247,23 @@ Creates a new org-roam node in projects/{project-name}/ directory."
   ;; (int) widget type is broken.
   (setq org-roam-db-gc-threshold most-positive-fixnum)
 
+  (defvar bmg/org-agenda-exclude-dirs
+    (list (file-truename (expand-file-name "templates/" org-directory)))
+    "Directories whose files never enter `org-agenda-files'.")
+
   (defun bmg/org-mem-set-agenda-files (&rest _)
     "Derive `org-agenda-files' from org-mem: files with TODOs or dates.
 Runs on every org-mem full scan, so it uses the raw -int accessors
 \(no string formatting/memoization churn) and only sets the
 variable when the list actually changed.  The archive filter only
 looks at the file NAME -- a note like internet-archive.org must
-not be dropped because of its path."
+not be dropped because of its path.  Files under
+`bmg/org-agenda-exclude-dirs' are dropped by path, TODOs and all."
     (let ((files (cl-loop
                   for file in (org-mem-all-files)
                   unless (string-search "archive" (file-name-nondirectory file))
+                  unless (seq-some (lambda (dir) (file-in-directory-p file dir))
+                                   bmg/org-agenda-exclude-dirs)
                   when (seq-find (lambda (entry)
                                    (or (org-mem-entry-todo-state entry)
                                        (org-mem-entry-active-timestamps-int entry)
