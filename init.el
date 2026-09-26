@@ -17,6 +17,14 @@
 (with-eval-after-load 'doom-cli-env
   (add-to-list 'doom-env-allow "^SSH_"))
 
+;; Emacs 32 (Sep 2026) added a LOAD-NAME arg to `loaddefs-generate--make-autoload',
+;; but obsolete autoload.el (used by Doom) still calls it with the old arity.
+(with-eval-after-load 'autoload
+  (when (= 3 (car (func-arity 'loaddefs-generate--make-autoload)))
+    (defalias 'make-autoload
+      (lambda (form file &optional expansion)
+        (loaddefs-generate--make-autoload form file (concat file ".el") expansion)))))
+
 (doom! :input
        ;;bidi              ; (tfel ot) thgir etirw uoy gnipleh
        ;;chinese
