@@ -931,6 +931,17 @@ Only guards the on-save path; explicit `+format/region-or-buffer' still works."
 ;; suppresses apheleia.)
 (map! "C-x M-s" #'+format/save-buffer-no-reformat)
 
+;; shfmt indents with one tab per level: treefmt runs it with no -i, and the
+;; repos carry no .editorconfig to say otherwise.  Doom's spaces therefore lose
+;; to it on every save, and survive wherever the gate above declines to run.
+(defun bmg/sh-indent-like-shfmt ()
+  "Indent with tabs, as shfmt does.
+Relies on `sh-basic-offset' equalling `tab-width', so one level is one tab."
+  (setq-local indent-tabs-mode t))
+
+(add-hook 'sh-mode-hook #'bmg/sh-indent-like-shfmt)
+(add-hook 'bash-ts-mode-hook #'bmg/sh-indent-like-shfmt)
+
 ;;;
 ;;;
 ;;; END_FormatOnSave
